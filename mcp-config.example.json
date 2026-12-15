@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "cloudcampus": {
+      "command": "/abs/path/to/cloudcampus_mcp/.venv/bin/python",
+      "args": ["-m", "cloudcampus_mcp.server"],
+      "env": {
+        "CLOUDCAMPUS_ENV_PATH": "/abs/path/to/cloudcampus_mcp/.env"
+      }
+    }
+  }
+}
