@@ -17,6 +17,8 @@ from cloudcampus_mcp.parsers import (
     parse_moodle_cfg,
     parse_participants,
     parse_profile,
+    parse_quiz_review_page,
+    parse_quiz_view_page,
     safe_filename,
 )
 
@@ -303,3 +305,65 @@ def test_parse_course_tabs_and_section_with_embedded_image():
     assert sec["modules"][0]["name"] == "Whole-course review"
     assert sec["modules"][0]["module_type"] == "folder"
     assert sec["file_links"] == [f"{BASE}/pluginfile.php/3001/mod_label/intro/rubric.png"]
+
+
+def test_parse_quiz_view_and_review_pages():
+    view_html = """
+    <div role="main">
+      <h1>Midterm Practice Quiz</h1>
+      <div id="intro"><p>Read instructions carefully.</p></div>
+      <div class="activity-dates"><div>Closes: Friday, 20 Dec 2026</div></div>
+      <div class="quizinfo"><p>Attempts allowed: 2</p><p>Time limit: 30 mins</p></div>
+      <table class="quizattemptsummary">
+        <thead><tr><th>Attempt</th><th>State</th><th>Marks / 10.00</th><th>Grade / 100.00</th><th>Review</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>1</td><td>Finished</td><td>8.00</td><td>80.00</td>
+            <td><a href="/mod/quiz/review.php?attempt=555">Review</a></td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="quizfeedback"><p>Well done!</p></div>
+    </div>
+    """
+    view = parse_quiz_view_page(view_html, f"{BASE}/mod/quiz/view.php?id=88", BASE)
+    assert view["title"] == "Midterm Practice Quiz"
+    assert view["quiz_info"] == ["Attempts allowed: 2", "Time limit: 30 mins"]
+    assert view["attempts"][0]["attempt_id"] == "555"
+    assert view["attempts"][0]["review_url"] == f"{BASE}/mod/quiz/review.php?attempt=555"
+    assert view["overall_feedback"] == "Well done!"
+
+    review_html = """
+    <div role="main">
+      <h1>Midterm Practice Quiz</h1>
+      <table class="quizreviewsummary">
+        <tr><th>State</th><td>Finished</td></tr>
+        <tr><th>Grade</th><td>80.00 out of 100.00</td></tr>
+      </table>
+      <div class="que multichoice deferredfeedback correct">
+        <div class="info"><span class="no">Question <span class="qno">1</span></span><span class="state">Correct</span><span class="grade">Mark 1.00 out of 1.00</span></div>
+        <div class="qtext"><p>Pick the prime number.</p><img src="/pluginfile.php/7/q1.png"></div>
+        <div class="answer">
+          <div class="r0"><input type="radio" checked="checked"><label>a. 2</label></div>
+          <div class="r1"><input type="radio"><label>b. 4</label></div>
+        </div>
+        <div class="outcome"><div class="specificfeedback">Your answer is correct.</div><div class="rightanswer">The correct answer is: 2</div></div>
+      </div>
+      <div class="que shortanswer deferredfeedback incorrect">
+        <div class="info"><span class="no">Question 2</span><span class="state">Incorrect</span><span class="grade">Mark 0.00 out of 1.00</span></div>
+        <div class="qtext"><p>Capital of France?</p></div>
+        <div class="answer"><input type="text" value="Lyon"></div>
+        <div class="outcome"><div class="rightanswer">The correct answer is: Paris</div></div>
+      </div>
+    </div>
+    """
+    rev = parse_quiz_review_page(review_html, f"{BASE}/mod/quiz/review.php?attempt=555", BASE)
+    assert rev["summary"]["State"] == "Finished"
+    assert rev["question_count"] == 2
+    q1, q2 = rev["questions"]
+    assert q1["question_type"] == "multichoice"
+    assert q1["user_answers"] == ["a. 2"]
+    assert q1["file_links"] == [f"{BASE}/pluginfile.php/7/q1.png"]
+    assert q2["question_type"] == "shortanswer"
+    assert q2["user_answers"] == ["Lyon"]
+    assert "Paris" in q2["right_answer"]

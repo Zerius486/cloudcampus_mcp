@@ -38,6 +38,8 @@ from .parsers import (
     parse_moodle_cfg,
     parse_participants,
     parse_profile,
+    parse_quiz_review_page,
+    parse_quiz_view_page,
     safe_filename,
 )
 
@@ -642,6 +644,7 @@ class CloudcampusClient:
                 "assign",
                 "book",
                 "h5pactivity",
+                "quiz",
                 "forum",
                 "questionnaire",
             }
@@ -765,10 +768,12 @@ class CloudcampusClient:
         course_id: str,
         keyword: str = "",
         extensions: list[str] | None = None,
+        section: str = "",
         include_h5p: bool = False,
+        include_section_media: bool = False,
         max_modules: int = 200,
     ) -> dict[str, Any]:
-        """Recursively expand folders/resources/assignments/pages to index actual files."""
+        """Recursively expand folders/resources/assignments/pages (and optional section media) to index files."""
         target_types = ["resource", "folder", "assign", "page"]
         if include_h5p:
             target_types.append("h5pactivity")
@@ -776,6 +781,7 @@ class CloudcampusClient:
         listed = self.list_course_files(
             course_id=course_id,
             module_types=target_types,
+            section=section,
         )
         items = listed["items"]
         cap = max(1, min(int(max_modules), 500))
@@ -790,6 +796,42 @@ class CloudcampusClient:
         }
 
         files_out: list[dict[str, Any]] = []
+        seen_urls: set[str] = set()
+
+        def _append_file(
+            *,
+            fname: str,
+            module_type: str,
+            module_name: str,
+            cmid: str,
+            sec_title: str,
+            sec_path: str,
+            fpath: str,
+            url: str,
+        ) -> None:
+            if not url or url in seen_urls:
+                return
+            ext = fname.rsplit(".", 1)[-1].lower() if "." in fname else ""
+            if exts and ext not in exts:
+                return
+            haystack = f"{fname} {fpath} {sec_path} {module_name}".lower()
+            if kw and kw not in haystack:
+                return
+            seen_urls.add(url)
+            files_out.append(
+                {
+                    "name": fname,
+                    "extension": ext,
+                    "module_type": module_type,
+                    "module_name": module_name,
+                    "cmid": cmid,
+                    "section": sec_title,
+                    "section_path": sec_path,
+                    "folder_path": fpath,
+                    "url": url,
+                }
+            )
+
         for mod in items[:cap]:
             if not mod["url"] or not mod.get("user_visible", True):
                 continue
@@ -807,25 +849,77 @@ class CloudcampusClient:
                     if f.get("folder_path") and mod["module_type"] == "folder"
                     else (mod["name"] if mod["module_type"] == "folder" else "")
                 )
-                ext = fname.rsplit(".", 1)[-1].lower() if "." in fname else ""
-                if exts and ext not in exts:
-                    continue
-                haystack = f"{fname} {fpath} {mod.get('section_path', mod['section'])} {mod['name']}".lower()
-                if kw and kw not in haystack:
-                    continue
-                files_out.append(
-                    {
-                        "name": fname,
-                        "extension": ext,
-                        "module_type": mod["module_type"],
-                        "module_name": mod["name"],
-                        "cmid": mod["cmid"],
-                        "section": mod["section"],
-                        "section_path": mod.get("section_path", mod["section"]),
-                        "folder_path": fpath,
-                        "url": f["url"],
-                    }
+                _append_file(
+                    fname=fname,
+                    module_type=mod["module_type"],
+                    module_name=mod["name"],
+                    cmid=mod["cmid"],
+                    sec_title=mod["section"],
+                    sec_path=mod.get("section_path", mod["section"]),
+                    fpath=fpath,
+                    url=f["url"],
                 )
+
+        if include_section_media:
+            cid = listed["course_id"]
+            struct = self.get_course_structure(
+                cid, include_labels=True, include_completion=False
+            )
+            sec_filter = section.strip().lower()
+            matched_sections = [
+                sec
+                for sec in struct["sections"]
+                if not sec_filter
+                or sec_filter in str(sec.get("title") or "").lower()
+                or sec_filter in str(sec.get("section_path") or "").lower()
+                or sec_filter == str(sec.get("number", ""))
+            ]
+            if struct.get("is_tabbed_course"):
+                sec_cap = min(cap, 40)
+                if len(matched_sections) > sec_cap:
+                    complete = False
+                for sec in matched_sections[:sec_cap]:
+                    sec_num = sec.get("number")
+                    if sec_num is None or not str(sec_num).isdigit():
+                        continue
+                    try:
+                        rendered = self.get_course_section(
+                            cid, int(sec_num), include_subtabs=False
+                        )
+                    except CloudcampusError:
+                        complete = False
+                        continue
+                    for media_url in rendered.get("file_links", []):
+                        fname = unquote(urlsplit(media_url).path).rsplit("/", 1)[-1] or "media"
+                        _append_file(
+                            fname=fname,
+                            module_type="section_media",
+                            module_name=str(sec.get("title") or ""),
+                            cmid="",
+                            sec_title=str(sec.get("title") or ""),
+                            sec_path=str(sec.get("section_path") or sec.get("title") or ""),
+                            fpath="",
+                            url=media_url,
+                        )
+            else:
+                for sec in matched_sections:
+                    sec_title = str(sec.get("title") or "")
+                    sec_path = str(sec.get("section_path") or sec_title)
+                    for mod in sec.get("modules", []):
+                        if mod.get("module") != "label":
+                            continue
+                        for media_url in mod.get("file_links", []):
+                            fname = unquote(urlsplit(media_url).path).rsplit("/", 1)[-1] or "media"
+                            _append_file(
+                                fname=fname,
+                                module_type="section_media",
+                                module_name=sec_title,
+                                cmid=str(mod.get("cmid") or ""),
+                                sec_title=sec_title,
+                                sec_path=sec_path,
+                                fpath="",
+                                url=media_url,
+                            )
 
         return {
             "course_id": listed["course_id"],
@@ -957,6 +1051,47 @@ class CloudcampusClient:
             for chunk in iter(lambda: fh.read(65536), b""):
                 h.update(chunk)
         return h.hexdigest()
+
+    def download_files(
+        self,
+        urls: list[str],
+        output_dir: Path | str | None = None,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        """Download up to 50 direct resource/pluginfile URLs sequentially with per-item error isolation."""
+        if not urls:
+            raise CloudcampusError("urls 不能为空。")
+        if len(urls) > 50:
+            raise CloudcampusError("单次最多批量下载 50 个文件。")
+
+        unique_urls = list(dict.fromkeys(u.strip() for u in urls if u and u.strip()))
+        if not unique_urls:
+            raise CloudcampusError("没有有效的可下载 URL。")
+
+        results: list[dict[str, Any]] = []
+        downloaded_count = 0
+        skipped_count = 0
+        error_count = 0
+
+        for u in unique_urls:
+            try:
+                data = self.download_file(u, output_dir=output_dir, overwrite=overwrite)
+                if data.get("skipped"):
+                    skipped_count += 1
+                else:
+                    downloaded_count += 1
+                results.append({"url": u, "ok": True, **data})
+            except (CloudcampusError, httpx.HTTPError, OSError) as exc:
+                error_count += 1
+                results.append({"url": u, "ok": False, "error": str(exc)})
+
+        return {
+            "total": len(unique_urls),
+            "downloaded_count": downloaded_count,
+            "skipped_count": skipped_count,
+            "error_count": error_count,
+            "results": results,
+        }
 
     def download_course_files(
         self,
@@ -1164,6 +1299,24 @@ class CloudcampusClient:
             "package": package_data,
             "attempts": attempts,
         }
+
+    def get_quiz_info(self, url: str = "", cmid: str = "") -> dict[str, Any]:
+        """Read standard Moodle quiz overview, dates, rules, and attempt history."""
+        target = self._resolve_module_url(url=url, cmid=cmid, module_type="quiz")
+        resp = self._get(target)
+        return parse_quiz_view_page(resp.text, str(resp.url), self.settings.base_url)
+
+    def get_quiz_review(self, url: str = "", attempt_id: str = "") -> dict[str, Any]:
+        """Read-only inspection of a completed Moodle quiz attempt review page."""
+        if url.strip():
+            target = self.validate_url(url.strip())
+        else:
+            aid = _validate_numeric_id(attempt_id, "attempt_id")
+            target = self.validate_url(
+                f"{self.settings.base_url}/mod/quiz/review.php?attempt={aid}"
+            )
+        resp = self._get(target)
+        return parse_quiz_review_page(resp.text, str(resp.url), self.settings.base_url)
 
     def get_book_content(
         self,

@@ -195,6 +195,34 @@ def _make_mock_transport():
                 headers={"Content-Type": "application/zip"},
                 content=h5p_bytes,
             )
+        if path == "/pluginfile.php/9/mod_label/intro/rubric.png":
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "image/png"},
+                content=b"\x89PNG\r\n\x1a\n",
+            )
+        if path == "/mod/quiz/view.php":
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/html"},
+                text=(
+                    '<div role="main"><h1>Unit 1 Quiz</h1>'
+                    '<table class="quizattemptsummary"><tbody><tr><td>1</td><td>Finished</td>'
+                    f'<td><a href="{BASE}/mod/quiz/review.php?attempt=77">Review</a></td></tr></tbody></table></div>'
+                ),
+            )
+        if path == "/mod/quiz/review.php":
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/html"},
+                text=(
+                    '<div role="main"><h1>Unit 1 Quiz</h1>'
+                    '<table class="quizreviewsummary"><tr><th>Grade</th><td>10.00</td></tr></table>'
+                    '<div class="que truefalse correct"><div class="info"><span class="no">Question 1</span></div>'
+                    '<div class="qtext">2+2=4?</div><div class="answer"><div class="r0"><input type="radio" checked="checked"><label>True</label></div></div>'
+                    '<div class="outcome"><div class="rightanswer">True</div></div></div></div>'
+                ),
+            )
 
         return httpx.Response(404, text="not found")
 
@@ -262,6 +290,28 @@ def test_end_to_end_read_and_download_flow(tmp_path, monkeypatch):
 
     found = client.find_course_materials("101", extensions=["txt"])
     assert [f["name"] for f in found["files"]] == ["handout.txt"]
+
+    found_media = client.find_course_materials("101", section="Week 1", include_section_media=True)
+    assert any(f["module_type"] == "section_media" and f["name"] == "rubric.png" for f in found_media["files"])
+
+    batch_dl = client.download_files(
+        [
+            f"{BASE}/pluginfile.php/9/mod_label/intro/rubric.png",
+            f"{BASE}/pluginfile.php/9/mod_label/intro/rubric.png",
+            f"{BASE}/pluginfile.php/999/missing.pdf",
+        ]
+    )
+    assert batch_dl["total"] == 2
+    assert batch_dl["downloaded_count"] == 1
+    assert batch_dl["error_count"] == 1
+    with pytest.raises(CloudcampusError):
+        client.download_files([f"{BASE}/pluginfile.php/{i}/x.pdf" for i in range(51)])
+
+    q_info = client.get_quiz_info(cmid="40")
+    assert q_info["attempts"][0]["attempt_id"] == "77"
+    q_rev = client.get_quiz_review(attempt_id="77")
+    assert q_rev["summary"]["Grade"] == "10.00"
+    assert q_rev["questions"][0]["user_answers"] == ["True"]
 
     h5p = client.get_h5p_content(cmid="13", include_attempts=False)
     assert h5p["package"]["title"] == "Sample H5P"

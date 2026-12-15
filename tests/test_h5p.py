@@ -77,3 +77,104 @@ def test_parse_h5p_rejects_bad_zip_and_oversized():
     )
     with pytest.raises(CloudcampusError):
         parse_h5p_package(raw, max_uncompressed_bytes=10)
+
+
+def test_parse_extended_h5p_libraries():
+    pres = parse_h5p_package(
+        _make_h5p_bytes(
+            {"title": "Slides", "mainLibrary": "H5P.CoursePresentation"},
+            {
+                "presentation": {
+                    "slides": [
+                        {
+                            "keywords": [{"main": "Intro"}],
+                            "elements": [
+                                {
+                                    "action": {
+                                        "library": "H5P.AdvancedText 1.1",
+                                        "params": {"text": "<p>Slide 1 body</p>"},
+                                    }
+                                }
+                            ],
+                        }
+                    ]
+                }
+            },
+        )
+    )
+    assert pres["items"][0]["type"] == "H5P.CoursePresentation"
+    assert pres["items"][0]["slides"][0]["title"] == "Intro"
+    assert pres["items"][0]["slides"][0]["items"][0]["text"] == "Slide 1 body"
+
+    iv = parse_h5p_package(
+        _make_h5p_bytes(
+            {"title": "Video Quiz", "mainLibrary": "H5P.InteractiveVideo"},
+            {
+                "interactiveVideo": {
+                    "video": {"files": [{"path": "videos/lecture.mp4"}]},
+                    "assets": {
+                        "interactions": [
+                            {
+                                "duration": {"from": 10, "to": 20},
+                                "label": "Check",
+                                "action": {
+                                    "library": "H5P.TrueFalse 1.8",
+                                    "params": {"question": "OK?", "correct": "true"},
+                                },
+                            }
+                        ]
+                    },
+                }
+            },
+        )
+    )
+    assert iv["items"][0]["video_files"] == ["videos/lecture.mp4"]
+    assert iv["items"][0]["interactions"][0]["items"][0]["correct"] == "true"
+
+    drag = parse_h5p_package(
+        _make_h5p_bytes(
+            {"title": "Drag", "mainLibrary": "H5P.DragQuestion"},
+            {
+                "question": {
+                    "task": {
+                        "elements": [
+                            {
+                                "dropZones": ["0"],
+                                "type": {
+                                    "library": "H5P.AdvancedText 1.1",
+                                    "params": {"text": "Token A"},
+                                },
+                            }
+                        ],
+                        "dropZones": [{"label": "Zone 1", "correctElements": ["0"]}],
+                    }
+                }
+            },
+        )
+    )
+    assert drag["items"][0]["drop_zones"][0]["label"] == "Zone 1"
+    assert drag["items"][0]["elements"][0]["items"][0]["text"] == "Token A"
+
+    cw = parse_h5p_package(
+        _make_h5p_bytes(
+            {"title": "CW", "mainLibrary": "H5P.Crossword"},
+            {"taskDescription": "Solve it", "words": [{"clue": "Capital of China", "answer": "Beijing"}]},
+        )
+    )
+    assert cw["items"][0]["words"][0]["answer"] == "Beijing"
+
+    fc = parse_h5p_package(
+        _make_h5p_bytes(
+            {"title": "FC", "mainLibrary": "H5P.Flashcards"},
+            {"description": "Vocab", "cards": [{"text": "ubiquitous", "answer": "everywhere", "image": {"path": "images/u.png"}}]},
+        )
+    )
+    assert fc["items"][0]["cards"][0]["image_path"] == "images/u.png"
+
+    sp = parse_h5p_package(
+        _make_h5p_bytes(
+            {"title": "Sort", "mainLibrary": "H5P.SortParagraphs"},
+            {"taskDescription": "Order", "paragraphs": ["<p>First</p>", "<p>Second</p>"]},
+        )
+    )
+    assert sp["items"][0]["paragraphs"] == ["First", "Second"]

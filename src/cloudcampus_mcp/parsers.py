@@ -984,3 +984,200 @@ def parse_h5p_report(html_str: str) -> list[dict[str, Any]]:
                 }
             )
     return attempts
+
+
+def parse_quiz_view_page(html_str: str, final_url: str, base_url: str) -> dict[str, Any]:
+    """Parse /mod/quiz/view.php into rules, dates, attempt history, and review URLs."""
+    soup = BeautifulSoup(html_str, "html.parser")
+    main = _extract_main(soup)
+    title = _extract_title(soup, "Quiz")
+
+    intro_el = main.select_one("#intro, .activity-description")
+    intro = clean_html_text(str(intro_el), max_chars=8000) if intro_el else ""
+
+    activity_dates: list[str] = []
+    for d in main.select(".activity-dates div, [data-region='activity-dates'] div"):
+        txt = _norm_ws(d.get_text(" ", strip=True))
+        if txt and txt not in activity_dates:
+            activity_dates.append(txt)
+
+    quiz_info = [
+        _norm_ws(p.get_text(" ", strip=True))
+        for p in main.select(".quizinfo p, .quizinfo li")
+        if _norm_ws(p.get_text(" ", strip=True))
+    ]
+
+    attempts: list[dict[str, Any]] = []
+    table = main.select_one("table.quizattemptsummary")
+    if table:
+        headers = [_norm_ws(th.get_text(" ", strip=True)).lower() for th in table.select("thead th")]
+        for row in table.select("tbody tr"):
+            cells = row.find_all(["th", "td"])
+            if not cells:
+                continue
+            entry: dict[str, Any] = {}
+            review_url = ""
+            attempt_id = ""
+            for idx, cell in enumerate(cells):
+                col = headers[idx] if idx < len(headers) else f"col_{idx}"
+                val = _norm_ws(cell.get_text(" ", strip=True))
+                rev_link = cell.select_one('a[href*="mod/quiz/review.php"]')
+                if rev_link and rev_link.get("href"):
+                    review_url = _abs_url(final_url, str(rev_link["href"]))
+                    attempt_id = (parse_qs(urlsplit(review_url).query).get("attempt") or [""])[0]
+                if "attempt" in col:
+                    entry["attempt"] = val
+                elif "state" in col:
+                    entry["state"] = val
+                elif "marks" in col:
+                    entry["marks"] = val
+                elif "grade" in col:
+                    entry["grade"] = val
+                elif "review" in col:
+                    entry["review_label"] = val
+                else:
+                    entry[col or f"col_{idx}"] = val
+            if review_url:
+                entry["review_url"] = review_url
+            if attempt_id:
+                entry["attempt_id"] = attempt_id
+            attempts.append(entry)
+
+    fb_el = main.select_one(".quizfeedback, #feedback")
+    overall_feedback = clean_html_text(str(fb_el), max_chars=4000) if fb_el else ""
+
+    return {
+        "title": title,
+        "final_url": final_url,
+        "intro": intro,
+        "activity_dates": activity_dates,
+        "quiz_info": quiz_info,
+        "attempts": attempts,
+        "overall_feedback": overall_feedback,
+    }
+
+
+_QUIZ_NON_TYPE_CLASSES = frozenset(
+    {
+        "que",
+        "deferredfeedback",
+        "immediatefeedback",
+        "interactive",
+        "adaptivenopenalty",
+        "adaptive",
+        "manualgraded",
+        "notyetanswered",
+        "answersaved",
+        "complete",
+        "correct",
+        "incorrect",
+        "partiallycorrect",
+        "requiresgrading",
+        "graded",
+        "invalidanswer",
+        "blocked",
+    }
+)
+
+
+def parse_quiz_review_page(html_str: str, final_url: str, base_url: str) -> dict[str, Any]:
+    """Parse /mod/quiz/review.php into attempt summary and per-question review items."""
+    soup = BeautifulSoup(html_str, "html.parser")
+    main = _extract_main(soup)
+    title = _extract_title(soup, "Quiz Review")
+
+    summary: dict[str, str] = {}
+    for row in main.select("table.quizreviewsummary tr"):
+        th = row.find("th")
+        td = row.find("td")
+        if th and td:
+            k = _norm_ws(th.get_text(" ", strip=True))
+            v = _norm_ws(td.get_text(" ", strip=True))
+            if k:
+                summary[k] = v
+
+    questions: list[dict[str, Any]] = []
+    for q in main.select("div.que"):
+        classes = [str(c) for c in (q.get("class") or [])]
+        qtype = ""
+        for cls in classes:
+            if cls not in _QUIZ_NON_TYPE_CLASSES:
+                qtype = cls
+                break
+
+        no_el = q.select_one(".info .no, .info .qno")
+        state_el = q.select_one(".info .state")
+        grade_el = q.select_one(".info .grade")
+        qtext_el = q.select_one(".qtext")
+
+        options: list[dict[str, Any]] = []
+        user_answers: list[str] = []
+
+        ans_block = q.select_one(".answer")
+        if ans_block:
+            # Radio / checkbox choices
+            choice_rows = ans_block.select(".r0, .r1")
+            if choice_rows:
+                for row in choice_rows:
+                    inp = row.select_one('input[type="radio"], input[type="checkbox"]')
+                    selected = bool(inp and inp.has_attr("checked"))
+                    label_el = row.select_one("label, .flex-fill, .ml-1") or row
+                    opt_text = _norm_ws(label_el.get_text(" ", strip=True))
+                    if opt_text:
+                        options.append({"text": opt_text, "selected": selected})
+                        if selected:
+                            user_answers.append(opt_text)
+
+            # Text / numerical input
+            for inp in ans_block.select('input[type="text"], input:not([type])'):
+                val = str(inp.get("value") or "").strip()
+                if val:
+                    user_answers.append(val)
+
+            # Essay textarea
+            for ta in ans_block.select("textarea"):
+                val = _norm_ws(ta.get_text(" ", strip=True))
+                if val:
+                    user_answers.append(val)
+
+            # Gapselect / matching dropdowns
+            for sel in ans_block.select("select"):
+                sel_opt = sel.select_one("option[selected]")
+                if sel_opt:
+                    val = _norm_ws(sel_opt.get_text(" ", strip=True))
+                    if val:
+                        user_answers.append(val)
+
+        spec_fb_el = q.select_one(".outcome .specificfeedback, .specificfeedback")
+        gen_fb_el = q.select_one(".outcome .generalfeedback, .generalfeedback")
+        right_el = q.select_one(".outcome .rightanswer, .rightanswer")
+
+        questions.append(
+            {
+                "number": _norm_ws(no_el.get_text(" ", strip=True)) if no_el else "",
+                "question_type": qtype,
+                "state": _norm_ws(state_el.get_text(" ", strip=True)) if state_el else "",
+                "grade": _norm_ws(grade_el.get_text(" ", strip=True)) if grade_el else "",
+                "prompt": clean_html_text(str(qtext_el), max_chars=8000) if qtext_el else "",
+                "options": options,
+                "user_answers": user_answers,
+                "specific_feedback": clean_html_text(str(spec_fb_el), max_chars=4000)
+                if spec_fb_el
+                else "",
+                "general_feedback": clean_html_text(str(gen_fb_el), max_chars=4000)
+                if gen_fb_el
+                else "",
+                "right_answer": clean_html_text(str(right_el), max_chars=4000)
+                if right_el
+                else "",
+                "file_links": _extract_pluginfile_links(q, base_url),
+            }
+        )
+
+    return {
+        "title": title,
+        "final_url": final_url,
+        "summary": summary,
+        "question_count": len(questions),
+        "questions": questions,
+    }

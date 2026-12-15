@@ -51,12 +51,14 @@ def _extract_node(node: Any, items: list[dict[str, Any]], depth: int = 0) -> Non
             return
 
     # Generic nested containers (H5P.Column, InteractiveBook, QuestionSet, etc.)
-    for key in ("content", "chapters", "questions", "cards", "panels", "slides"):
+    for key in ("content", "chapters", "questions", "cards", "panels", "slides", "elements"):
         sub = node.get(key)
         if isinstance(sub, list):
             for child in sub:
                 if isinstance(child, dict):
-                    if "content" in child and isinstance(child["content"], dict):
+                    if "action" in child and isinstance(child["action"], dict):
+                        _extract_node(child["action"], items, depth + 1)
+                    elif "content" in child and isinstance(child["content"], dict):
                         _extract_node(child["content"], items, depth + 1)
                     elif "item" in child and isinstance(child["item"], dict):
                         _extract_node(child["item"], items, depth + 1)
@@ -202,6 +204,142 @@ def _extract_by_library(lib: str, params: dict[str, Any], depth: int) -> dict[st
         sub_items = []
         _extract_node(params, sub_items, depth + 1)
         return {"type": lib, "items": sub_items} if sub_items else None
+
+    if lib == "H5P.CoursePresentation":
+        pres = params.get("presentation") if isinstance(params.get("presentation"), dict) else params
+        raw_slides = pres.get("slides", []) or []
+        slides_out = []
+        for idx, slide in enumerate(raw_slides, start=1):
+            if not isinstance(slide, dict):
+                continue
+            slide_items: list[dict[str, Any]] = []
+            for el in slide.get("elements", []) or []:
+                if isinstance(el, dict) and isinstance(el.get("action"), dict):
+                    _extract_node(el["action"], slide_items, depth + 1)
+            kw_list = slide.get("keywords") or []
+            slide_title = ""
+            if isinstance(kw_list, list) and kw_list and isinstance(kw_list[0], dict):
+                slide_title = _strip_html(kw_list[0].get("main", ""))
+            slides_out.append({"slide": idx, "title": slide_title, "items": slide_items})
+        return {"type": lib, "slides": slides_out} if slides_out else None
+
+    if lib == "H5P.InteractiveVideo":
+        iv = params.get("interactiveVideo") if isinstance(params.get("interactiveVideo"), dict) else params
+        video_obj = iv.get("video") if isinstance(iv.get("video"), dict) else {}
+        video_files = [
+            f.get("path", "")
+            for f in (video_obj.get("files", []) or [])
+            if isinstance(f, dict) and f.get("path")
+        ]
+        assets = iv.get("assets") if isinstance(iv.get("assets"), dict) else {}
+        interactions_out = []
+        for inter in assets.get("interactions", []) or []:
+            if not isinstance(inter, dict):
+                continue
+            dur = inter.get("duration") if isinstance(inter.get("duration"), dict) else {}
+            inter_items: list[dict[str, Any]] = []
+            if isinstance(inter.get("action"), dict):
+                _extract_node(inter["action"], inter_items, depth + 1)
+            interactions_out.append(
+                {
+                    "from": dur.get("from"),
+                    "to": dur.get("to"),
+                    "label": _strip_html(inter.get("label", "")),
+                    "items": inter_items,
+                }
+            )
+        return {
+            "type": lib,
+            "video_files": video_files,
+            "interactions": interactions_out,
+        }
+
+    if lib == "H5P.DragQuestion":
+        q_obj = params.get("question") if isinstance(params.get("question"), dict) else {}
+        task = q_obj.get("task") if isinstance(q_obj.get("task"), dict) else {}
+        elements_out = []
+        for el in task.get("elements", []) or []:
+            if not isinstance(el, dict):
+                continue
+            el_items: list[dict[str, Any]] = []
+            if isinstance(el.get("type"), dict):
+                _extract_node(el["type"], el_items, depth + 1)
+            elements_out.append(
+                {
+                    "drop_zones": el.get("dropZones", []),
+                    "items": el_items,
+                }
+            )
+        drop_zones_out = []
+        for dz in task.get("dropZones", []) or []:
+            if not isinstance(dz, dict):
+                continue
+            drop_zones_out.append(
+                {
+                    "label": _strip_html(dz.get("label", "")),
+                    "correct_elements": dz.get("correctElements", []),
+                }
+            )
+        return {
+            "type": lib,
+            "drop_zones": drop_zones_out,
+            "elements": elements_out,
+        }
+
+    if lib == "H5P.Crossword":
+        words_out = []
+        for w in params.get("words", []) or []:
+            if isinstance(w, dict):
+                extra = w.get("extraClue") if isinstance(w.get("extraClue"), dict) else {}
+                extra_items: list[dict[str, Any]] = []
+                if extra:
+                    _extract_node(extra, extra_items, depth + 1)
+                words_out.append(
+                    {
+                        "clue": _strip_html(w.get("clue", "")),
+                        "answer": str(w.get("answer", "")).strip(),
+                        "extra_clue": extra_items,
+                    }
+                )
+        return {
+            "type": lib,
+            "task_description": _strip_html(params.get("taskDescription", "")),
+            "words": words_out,
+        }
+
+    if lib == "H5P.Flashcards":
+        cards_out = []
+        for card in params.get("cards", []) or []:
+            if isinstance(card, dict):
+                img = card.get("image") if isinstance(card.get("image"), dict) else {}
+                tip_obj = card.get("tip") if isinstance(card.get("tip"), dict) else {}
+                cards_out.append(
+                    {
+                        "text": _strip_html(card.get("text", "")),
+                        "answer": _strip_html(card.get("answer", "")),
+                        "tip": _strip_html(tip_obj.get("text", ""))
+                        if tip_obj
+                        else _strip_html(card.get("tip", "")),
+                        "image_path": str(img.get("path", "")),
+                    }
+                )
+        return {
+            "type": lib,
+            "description": _strip_html(params.get("description", "")),
+            "cards": cards_out,
+        }
+
+    if lib == "H5P.SortParagraphs":
+        paragraphs = [
+            _strip_html(p)
+            for p in (params.get("paragraphs", []) or [])
+            if isinstance(p, str) and _strip_html(p)
+        ]
+        return {
+            "type": lib,
+            "task_description": _strip_html(params.get("taskDescription", "")),
+            "paragraphs": paragraphs,
+        }
 
     # Generic fallback: collect top-level text/question strings & recurse into nested sub-contents
     sub_items = []

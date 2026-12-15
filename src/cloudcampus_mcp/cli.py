@@ -64,7 +64,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_find.add_argument("course_id")
     p_find.add_argument("--keyword", default="")
     p_find.add_argument("--ext", action="append", default=[])
+    p_find.add_argument("--section", default="")
     p_find.add_argument("--include-h5p", action="store_true")
+    p_find.add_argument("--include-section-media", action="store_true")
+
+    p_dl_urls = sub.add_parser("download-urls", help="Batch download up to 50 direct URLs")
+    p_dl_urls.add_argument("urls", nargs="+")
+    p_dl_urls.add_argument("--output", default="")
+    p_dl_urls.add_argument("--overwrite", action="store_true")
 
     p_dl = sub.add_parser("download", help="Download course files")
     p_dl.add_argument("course_id")
@@ -84,6 +91,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_h5p = sub.add_parser("h5p", help="Inspect H5P content and attempts")
     p_h5p.add_argument("--url", default="")
     p_h5p.add_argument("--cmid", default="")
+
+    p_quiz = sub.add_parser("quiz", help="Inspect standard Moodle quiz info or attempt review")
+    p_quiz.add_argument("--url", default="")
+    p_quiz.add_argument("--cmid", default="")
+    p_quiz.add_argument("--attempt-id", default="")
+    p_quiz.add_argument("--review-url", default="")
 
     p_book = sub.add_parser("book", help="Read Moodle book content")
     p_book.add_argument("--url", default="")
@@ -166,7 +179,15 @@ def main(argv: list[str] | None = None) -> int:
                 args.course_id,
                 keyword=args.keyword,
                 extensions=args.ext or None,
+                section=args.section,
                 include_h5p=args.include_h5p,
+                include_section_media=args.include_section_media,
+            )
+        elif cmd == "download-urls":
+            res = client.download_files(
+                args.urls,
+                output_dir=args.output or None,
+                overwrite=args.overwrite,
             )
         elif cmd == "download":
             res = client.download_course_files(
@@ -184,6 +205,13 @@ def main(argv: list[str] | None = None) -> int:
             res = client.list_assignments(args.course_id, include_status=args.status)
         elif cmd == "h5p":
             res = client.get_h5p_content(url=args.url, cmid=args.cmid)
+        elif cmd == "quiz":
+            if args.attempt_id or args.review_url:
+                res = client.get_quiz_review(
+                    url=args.review_url, attempt_id=args.attempt_id
+                )
+            else:
+                res = client.get_quiz_info(url=args.url, cmid=args.cmid)
         elif cmd == "book":
             res = client.get_book_content(
                 url=args.url, cmid=args.cmid, chapter_id=args.chapter_id

@@ -40,10 +40,12 @@ mcp = FastMCP(
     instructions=(
         "只读 Cloudcampus (Moodle) 教学平台 MCP 工具。"
         "先用 list_courses 查看已选课程，再用 get_course_structure / list_course_files / find_course_materials "
-        "浏览章节结构与课件资源，最后用 download_file 或 download_course_files 下载到本地。"
+        "浏览章节结构与课件资源（支持 include_section_media=true 索引内嵌图片/Rubric），"
+        "最后用 download_file / download_files / download_course_files 下载到本地。"
         "对于分页标签式课程（如 OneTopic 按 Week 分标签+Pre-Class/In-Class/Post-Class），"
         "用 get_course_section 读取指定标签页的完整说明文本、内嵌图片/Rubric 截图、子标签内容与活动列表。"
         "支持只读提取作业详情 (list_assignments / get_assignment_detail)、"
+        "标准测验概览与答卷复盘 (get_quiz_info / get_quiz_review)、"
         "H5P 交互题库与练习 (get_h5p_content)、电子书章节 (get_book_content)、"
         "论坛讨论 (list_forum_discussions / get_forum_discussion)、"
         "成绩单 (get_grades_overview / get_course_grades)、"
@@ -205,7 +207,9 @@ def find_course_materials(
     course_id: str,
     keyword: str = "",
     extensions: list[str] | None = None,
+    section: str = "",
     include_h5p: bool = False,
+    include_section_media: bool = False,
     max_modules: int = 200,
 ) -> dict[str, Any]:
     """展开课程中的文件夹、资源、作业附件与页面，按文件名/扩展名索引真实可下载文件（不下载）。
@@ -214,7 +218,9 @@ def find_course_materials(
         course_id: 课程数字 ID。
         keyword: 匹配文件名、文件夹路径或所属章节的关键词。
         extensions: 按扩展名过滤（如 ["pdf", "pptx", "mp3"]）。
+        section: 可选，按周次编号、章节名或层级路径（如 "Week 15"）筛选。
         include_h5p: 是否同时索引 .h5p 互动课件包链接。
+        include_section_media: 为 true 时一并扫描章节/Label 内嵌图片、Rubric 截图等媒体链接。
         max_modules: 本次最多展开的模块数量上限（1~500）。
     """
     return call(
@@ -222,7 +228,9 @@ def find_course_materials(
         course_id=course_id,
         keyword=keyword,
         extensions=extensions,
+        section=section,
         include_h5p=include_h5p,
+        include_section_media=include_section_media,
         max_modules=max_modules,
     )
 
@@ -247,6 +255,27 @@ def download_file(
         url=url,
         output_dir=output_dir or None,
         filename=filename,
+        overwrite=overwrite,
+    )
+
+
+@mcp.tool()
+def download_files(
+    urls: list[str],
+    output_dir: str = "",
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """按顺序批量下载最多 50 个直链文件（mod/resource 或 pluginfile.php）；单项失败不影响其余文件。
+
+    Args:
+        urls: 要下载的完整资源链接列表（最多 50 个，自动去重）。
+        output_dir: 保存目录，默认使用配置中的 CLOUDCAMPUS_DOWNLOAD_DIR。
+        overwrite: 目标非空文件已存在时是否覆盖（默认 false 跳过）。
+    """
+    return call(
+        get_client().download_files,
+        urls=urls,
+        output_dir=output_dir or None,
         overwrite=overwrite,
     )
 
@@ -336,6 +365,18 @@ def get_h5p_content(
         cmid=cmid,
         include_attempts=include_attempts,
     )
+
+
+@mcp.tool()
+def get_quiz_info(url: str = "", cmid: str = "") -> dict[str, Any]:
+    """只读获取标准 Moodle 测验（mod/quiz）的介绍、时间限制、开放截止日期与历次作答记录及 review 链接。"""
+    return call(get_client().get_quiz_info, url=url, cmid=cmid)
+
+
+@mcp.tool()
+def get_quiz_review(url: str = "", attempt_id: str = "") -> dict[str, Any]:
+    """只读读取已完成测验的复盘页（mod/quiz/review.php），提取每题题干、选项、个人作答、得分、反馈与正确答案。"""
+    return call(get_client().get_quiz_review, url=url, attempt_id=attempt_id)
 
 
 @mcp.tool()

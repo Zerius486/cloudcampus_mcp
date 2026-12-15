@@ -4,9 +4,9 @@
 
 ## 核心特性
 
-- **26 个只读 MCP 工具**：覆盖学习、复习、查成绩、追 DDL、下载资料全场景。
+- **29 个只读 MCP 工具**：覆盖学习、复习、查成绩、追 DDL、下载资料全场景。
 - **Moodle AJAX + HTML 双引擎**：利用 `core_courseformat_get_state`、`core_course_get_enrolled_courses_by_timeline_classification` 等官方内部只读接口，避免旧版正则遗漏折叠周次或非首页课程；完整支持 OneTopic 分页标签课程层级与标签内嵌图片/Rubric 提取。
-- **H5P 互动课件深度解析**：自动抓取 `.h5p` ZIP 包并内存解析其中的 `H5P.Column`、`H5P.MultiChoice`、`H5P.Blanks`、`H5P.TrueFalse`、`H5P.DragText`、`H5P.SingleChoiceSet`、`H5P.Dialogcards`、`H5P.Accordion`、`H5P.Essay` 等题干、选项、填空与参考答案，并提取作答成绩记录。
+- **H5P 与标准测验深度解析**：自动抓取 `.h5p` ZIP 包并内存解析其中的 `Column`、`MultiChoice`、`Blanks`、`TrueFalse`、`DragText`、`SingleChoiceSet`、`Dialogcards`、`Accordion`、`Essay`、`CoursePresentation`、`InteractiveVideo`、`DragQuestion`、`Crossword`、`Flashcards`、`SortParagraphs` 等内容与题库，并支持标准 `mod/quiz` 概览与答卷复盘页（`review.php`）提取。
 - **严格只读安全边界**：
   - 仅允许白名单内的只读 Moodle AJAX 方法。
   - 严格校验域名与 HTTPS，拦截登录退出、编辑、提交、发帖、删除等路径。
@@ -69,7 +69,7 @@ CLOUDCAMPUS_REQUEST_DELAY_MS=100
 }
 ```
 
-## 4. 工具一览（共 26 个）
+## 4. 工具一览（共 29 个）
 
 ### 基础与课程导航
 | 工具名 | 说明 |
@@ -86,8 +86,9 @@ CLOUDCAMPUS_REQUEST_DELAY_MS=100
 | 工具名 | 说明 |
 | --- | --- |
 | `list_course_files` | 列出课程内指定类型/章节/关键词的模块（可选解析直链） |
-| `find_course_materials` | 递归展开文件夹、资源、作业附件、页面（可选 H5P），按关键词与扩展名索引文件 |
+| `find_course_materials` | 递归展开文件夹、资源、作业附件、页面（可选 H5P 与标签内嵌媒体），按章节/关键词与扩展名索引文件 |
 | `download_file` | 下载单个文件（`mod/resource` 或 `pluginfile.php`），返回路径、大小与 SHA256 |
+| `download_files` | 批量下载最多 50 个指定直链文件，逐项隔离错误并汇总结果 |
 | `download_course_files` | 按课程、章节、模块或关键词批量下载文件，保留文件夹层级 |
 | `get_module_content` | 通用读取页面正文、`pluginfile` 附件、外部链接与 iframe |
 
@@ -97,6 +98,8 @@ CLOUDCAMPUS_REQUEST_DELAY_MS=100
 | `list_assignments` | 列出课程全部作业（可选拉取提交状态与截止日期） |
 | `get_assignment_detail` | 查看作业要求、附件、提交状态、已交文件与教师评分反馈 |
 | `get_h5p_content` | 解析 H5P 互动课件/测验题目、媒体文件及个人作答记录 |
+| `get_quiz_info` | 获取标准 Moodle 测验（`mod/quiz`）规则、时间与历次作答记录 |
+| `get_quiz_review` | 只读解析已完成测验的复盘页（题干、选项、个人作答、反馈与正确答案） |
 | `get_book_content` | 读取 Moodle 电子书（`mod/book`）目录与单章/全书正文 |
 | `list_forum_discussions` | 列出讨论区/公告板主题列表 |
 | `get_forum_discussion` | 读取单个讨论主题帖全部楼层正文与附件 |
